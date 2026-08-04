@@ -16,4 +16,3 @@ clean:
 	rm serve_docs
 
 release: build
-	gleam run -m gleepack build

@@ -3,4 +3,3 @@
 /build
 erl_crash.dump
 serve_docs
-dist
