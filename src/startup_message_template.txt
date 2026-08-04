@@ -7,4 +7,5 @@
 
   Project Root: $project_root
   Project Name: $project_name
+  Docs Path: $docs_path
   Debounce: $debounce
