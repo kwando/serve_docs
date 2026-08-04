@@ -29,7 +29,7 @@ argv = ">= 1.1.0 and < 2.0.0"
 [dev_dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"
 cog = ">= 2.0.3 and < 3.0.0"
-gleepack = { git = "git@github.com:yoshi-monster/gleepack.git", ref = "main" }
+gleepack = { git = "https://github.com/yoshi-monster/gleepack.git", ref = "main" }
 
 [tools.gleepack]
 module = "serve_docs"
