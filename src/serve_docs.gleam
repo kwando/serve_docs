@@ -1,3 +1,7 @@
+import argv
+import clip
+import clip/help
+import clip/opt
 import filepath
 import gleam/bool
 import gleam/erlang/process.{type Subject}
@@ -16,9 +20,14 @@ import watchexec.{type WatchexecInstance}
 import wisp
 import wisp/wisp_mist
 
+const default_debounce = 3000
+
 pub type AppError {
   WatchExecTrouble(watchexec.WatchexecError)
   CantDetectProjectName
+  CliError(String)
+  CantReadGleamToml(simplifile.FileError, path: String)
+  CantParseGleamToml
 }
 
 pub type Options {
@@ -52,19 +61,37 @@ type Message {
 }
 
 pub fn main() {
-  let options =
-    Options(
-      project_root: ".",
-      debounce: 2000,
-      port: 8002,
-      project_name: "",
-      log_level: wisp.DebugLevel,
-    )
-  use project_name <- result.try(get_project_name_from_path(
-    options.project_root,
-  ))
-  let _ = start(Options(..options, project_name:))
-  Ok(process.sleep_forever())
+  case
+    {
+      use options <- result.try(
+        start_command()
+        |> clip.run(argv.load().arguments)
+        |> result.map_error(CliError),
+      )
+
+      use project_name <- result.try(get_project_name_from_path(
+        options.project_root,
+      ))
+      let _ = start(Options(..options, project_name:))
+      Ok(process.sleep_forever())
+    }
+  {
+    Ok(_) -> Nil
+    Error(error) ->
+      error_to_string(error)
+      |> io.println_error
+  }
+}
+
+fn error_to_string(error: AppError) -> String {
+  case error {
+    WatchExecTrouble(_) -> "cant start watchexec"
+    CantDetectProjectName -> "cannot detect project name"
+    CliError(message) -> message
+    CantReadGleamToml(error, path) ->
+      "failed to read " <> path <> "\n" <> simplifile.describe_error(error)
+    CantParseGleamToml -> "cannot parse gleam toml in project"
+  }
 }
 
 pub fn start(
@@ -216,10 +243,10 @@ fn get_project_name_from_path(path: String) -> Result(String, AppError) {
           tom.get_string(toml, ["name"])
           |> result.replace_error(CantDetectProjectName)
         }
-        Error(_) -> Error(CantDetectProjectName)
+        Error(_) -> Error(CantParseGleamToml)
       }
     }
-    Error(_) -> Error(CantDetectProjectName)
+    Error(err) -> Error(CantReadGleamToml(err, gleam_toml_path))
   }
 }
 
@@ -243,4 +270,58 @@ fn rebuild_docs(ctx: Context) {
     next_rebuild_id: ctx.next_rebuild_id + 1,
     rebuild_in_progress: True,
   )
+}
+
+fn start_command() -> clip.Command(Options) {
+  let port_opt =
+    opt.new("port")
+    |> opt.int
+    |> opt.default(8002)
+    |> opt.help("port to run the docs server on")
+
+  let project_root_opt =
+    opt.new("project-root")
+    |> opt.default(".")
+    |> opt.help("the root of the project")
+
+  let debounce_opt =
+    opt.new("debounce")
+    |> opt.int
+    |> opt.default(default_debounce)
+    |> opt.help("how long after changes have been made (milliseconds)")
+
+  let log_level_opt =
+    opt.new("log-level")
+    |> opt.try_map(fn(value) {
+      case string.lowercase(value) {
+        "emergency" -> Ok(wisp.EmergencyLevel)
+        "alert" -> Ok(wisp.AlertLevel)
+        "critical" -> Ok(wisp.CriticalLevel)
+        "error" -> Ok(wisp.ErrorLevel)
+        "warning" -> Ok(wisp.WarningLevel)
+        "notice" -> Ok(wisp.NoticeLevel)
+        "info" -> Ok(wisp.InfoLevel)
+        "debug" -> Ok(wisp.DebugLevel)
+        _ -> Error("invalid log level")
+      }
+    })
+    |> opt.default(wisp.DebugLevel)
+    |> opt.help("which log level to use")
+
+  clip.command({
+    use port <- clip.parameter
+    use project_root <- clip.parameter
+    use debounce <- clip.parameter
+    use log_level <- clip.parameter
+
+    Options(project_root:, debounce:, port:, project_name: "", log_level:)
+  })
+  |> clip.opt(port_opt)
+  |> clip.opt(project_root_opt)
+  |> clip.opt(debounce_opt)
+  |> clip.opt(log_level_opt)
+  |> clip.help(help.simple(
+    "start",
+    "Rebuild and serve your gleam documentation",
+  ))
 }
