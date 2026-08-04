@@ -37,8 +37,6 @@ jobs:
           path: ~/.cache/gleepack
           key: gleepack-${{ runner.os }}-${{ hashFiles('manifest.toml') }}
       - run: make build
-      - name: Install rebar3 system-wide
-        run: cp "$INSTALL_DIR_FOR_REBAR3/bin/rebar3" /usr/local/bin/rebar3
       - name: Build platform binaries with gleepack
         env:
           GLEEPACK_CACHE_DIR: ~/.cache/gleepack
