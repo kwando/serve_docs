@@ -1,4 +1,4 @@
-.PHONY: build install clean
+.PHONY: build install clean release
 
 src/serve_docs.gleam: src/startup_message_template.txt
 	gleam run -m cog
@@ -14,3 +14,6 @@ install: serve_docs
 
 clean:
 	rm serve_docs
+
+release: build
+	gleam run -m gleepack build
