@@ -30,8 +30,15 @@ jobs:
           gleam-version: "1.18.0"
           rebar3-version: "3"
       - run: gleam deps download
+      - name: Cache gleepack artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/gleepack
+          key: gleepack-${{ runner.os }}-${{ hashFiles('manifest.toml') }}
       - run: make build
       - name: Build platform binaries with gleepack
+        env:
+          GLEEPACK_CACHE_DIR: ~/.cache/gleepack
         run: gleam run -m gleepack build
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
