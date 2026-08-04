@@ -378,18 +378,18 @@ fn start_command() -> clip.Command(CliOptions) {
     opt.new("port")
     |> opt.int
     |> opt.default(default_port)
-    |> opt.help("port to run the docs server on")
+    |> opt.help("Port to run the docs server on")
 
   let project_root_opt =
     opt.new("project-root")
     |> opt.default(".")
-    |> opt.help("the root of the project")
+    |> opt.help("Root of the project")
 
   let debounce_opt =
     opt.new("debounce")
     |> opt.int
     |> opt.default(default_debounce)
-    |> opt.help("how long after changes have been made (milliseconds)")
+    |> opt.help("How long to wait for rebuilds (milliseconds)")
 
   let log_level_opt =
     opt.new("log-level")
@@ -407,11 +407,11 @@ fn start_command() -> clip.Command(CliOptions) {
       }
     })
     |> opt.default(wisp.InfoLevel)
-    |> opt.help("which log level to use")
+    |> opt.help("Which log level to use")
 
   let open_flag =
     flag.new("open")
-    |> flag.help("open the docs page `open`")
+    |> flag.help("Open the docs page with `open` after first build")
 
   clip.command({
     use port <- clip.parameter
