@@ -5,6 +5,6 @@
   /____/\___/_/    |___/\___/____\__,_/\____/\___/____/
                            /_____/
 
-    Project Root: $project_root
-    Project Name: $project_name
-    Debounce: $debounce
+  Project Root: $project_root
+  Project Name: $project_name
+  Debounce: $debounce
