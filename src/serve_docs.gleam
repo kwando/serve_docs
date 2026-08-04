@@ -1,3 +1,22 @@
+//// _serve_docs_ is a dev tool that watches `.gleam` and `README.md` files in a
+//// Gleam project, runs `gleam docs build` on changes, and serves the output
+//// via HTTP (mist/wisp stack).
+////
+//// Run it inside any Gleam project directory:
+////
+////     gleam run
+////     gleam run -- --port 8080 --debounce 2000 --log-level info
+////     gleam run -- --project-root /path/to/other-project
+////
+//// ## Architecture
+////
+//// A static supervisor spawns two children:
+////
+//// - A file-watcher actor (watchexec) that debounces file change events
+////   and spawns a delayed `gleam docs build` subprocess.
+//// - An HTTP server (mist via wisp_mist) that serves the generated docs
+////   from `build/dev/docs/<project_name>/`.
+
 import argv
 import clip
 import clip/help
@@ -22,30 +41,44 @@ import wisp/wisp_mist
 
 const default_debounce = 3000
 
+/// Errors that can occur during startup or operation.
 pub type AppError {
+  /// Failed to initialise the file-system watcher.
   WatchExecTrouble(watchexec.WatchexecError)
+  /// Could not read the `name` field from `gleam.toml`.
   CantDetectProjectName
+  /// Invalid CLI arguments.
   CliError(String)
+  /// Failed to read `gleam.toml` from the project root.
   CantReadGleamToml(simplifile.FileError, path: String)
+  /// `gleam.toml` exists but is not valid TOML.
   CantParseGleamToml
 }
 
+/// Runtime configuration built from CLI arguments.
 pub type Options {
+
   Options(
+    /// Root directory of the Gleam project to watch and serve.
     project_root: String,
+    /// Debounce period in milliseconds before triggering a rebuild.
     debounce: Int,
+    /// HTTP port for the docs server.
     port: Int,
+    /// Project name (read from `gleam.toml`). Used to locate the docs output
+    /// directory at `build/dev/docs/<project_name>/`.
     project_name: String,
+    /// Wisp log-level filter.
     log_level: wisp.LogLevel,
   )
 }
 
+/// Internal actor state for the file-watcher process.
 pub opaque type Context {
   Context(
     project_root: String,
     instance: WatchexecInstance,
     timer: option.Option(process.Timer),
-    // how long to wait before rebuilding the docs
     debounce_timeout: Int,
     self: Subject(Message),
     rebuild_in_progress: Bool,
@@ -60,6 +93,8 @@ type Message {
   RebuildDone(Int)
 }
 
+/// Entrypoint: parse CLI args, detect the project name from `gleam.toml`,
+/// start the supervisor, then sleep forever.
 pub fn main() {
   case
     {
@@ -94,6 +129,8 @@ fn error_to_string(error: AppError) -> String {
   }
 }
 
+/// Start the file-watcher and HTTP server under a static supervisor.
+/// The docs server serves files from `build/dev/docs/<project_name>/`.
 pub fn start(
   options: Options,
 ) -> Result(actor.Started(static_supervisor.Supervisor), actor.StartError) {
@@ -305,7 +342,7 @@ fn start_command() -> clip.Command(Options) {
         _ -> Error("invalid log level")
       }
     })
-    |> opt.default(wisp.DebugLevel)
+    |> opt.default(wisp.InfoLevel)
     |> opt.help("which log level to use")
 
   clip.command({
