@@ -8,6 +8,20 @@
 A dev tool that watches `.gleam` and `README.md` files in a Gleam project,
 rebuilds `gleam docs build` when files change, and serves the output via HTTP.
 
+```
+Listening on http://127.0.0.1:8002
+                                        __
+     ________  ______   _____      ____/ /___  __________
+    / ___/ _ \/ ___/ | / / _ \    / __  / __ \/ ___/ ___/
+   (__  )  __/ /   | |/ /  __/   / /_/ / /_/ / /__(__  )
+  /____/\___/_/    |___/\___/____\__,_/\____/\___/____/
+                           /_____/
+
+    Project Root: /Users/kwando/projects/serve_docs
+    Project Name: serve_docs
+    Debounce: 3300ms
+```
+
 ```sh
 gleam add --dev serve_docs
 

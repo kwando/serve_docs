@@ -28,3 +28,4 @@ argv = ">= 1.1.0 and < 2.0.0"
 
 [dev_dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"
+cog = ">= 2.0.3 and < 3.0.0"

@@ -24,6 +24,7 @@ import clip/opt
 import filepath
 import gleam/bool
 import gleam/erlang/process.{type Subject}
+import gleam/int
 import gleam/io
 import gleam/option.{None, Some}
 import gleam/otp/actor
@@ -56,9 +57,22 @@ pub type AppError {
 }
 
 /// Runtime configuration built from CLI arguments.
-pub type Options {
+pub type CliOptions {
 
   Options(
+    /// Root directory of the Gleam project to watch and serve.
+    project_root: String,
+    /// Debounce period in milliseconds before triggering a rebuild.
+    debounce: Int,
+    /// HTTP port for the docs server.
+    port: Int,
+    /// Wisp log-level filter.
+    log_level: wisp.LogLevel,
+  )
+}
+
+pub type StartOptions {
+  StartOptions(
     /// Root directory of the Gleam project to watch and serve.
     project_root: String,
     /// Debounce period in milliseconds before triggering a rebuild.
@@ -70,6 +84,7 @@ pub type Options {
     project_name: String,
     /// Wisp log-level filter.
     log_level: wisp.LogLevel,
+    docs_static_path: String,
   )
 }
 
@@ -103,11 +118,9 @@ pub fn main() {
         |> clip.run(argv.load().arguments)
         |> result.map_error(CliError),
       )
-
-      use project_name <- result.try(get_project_name_from_path(
-        options.project_root,
-      ))
-      let _ = start(Options(..options, project_name:))
+      use options <- result.try(build_start_options(options))
+      let _ = start(options)
+      display_startup_message(options)
       Ok(process.sleep_forever())
     }
   {
@@ -116,6 +129,41 @@ pub fn main() {
       error_to_string(error)
       |> io.println_error
   }
+}
+
+fn build_start_options(options: CliOptions) -> Result(StartOptions, AppError) {
+  use project_name <- result.try(get_project_name_from_path(
+    options.project_root,
+  ))
+
+  let docs_static_path =
+    filepath.join(options.project_root, "build/dev/docs")
+    |> filepath.join(project_name)
+
+  StartOptions(
+    project_root: options.project_root,
+    debounce: options.debounce,
+    port: options.port,
+    project_name:,
+    log_level: options.log_level,
+    docs_static_path:,
+  )
+  |> Ok
+}
+
+fn display_startup_message(options: StartOptions) {
+  startup_message_template
+  |> string.replace("$debounce", int.to_string(options.debounce))
+  |> string.replace("$project_name", options.project_name)
+  |> string.replace("$project_root", case options.project_root {
+    "." ->
+      case simplifile.current_directory() {
+        Ok(dir) -> dir
+        Error(_) -> "."
+      }
+    root -> root
+  })
+  |> io.println()
 }
 
 fn error_to_string(error: AppError) -> String {
@@ -132,23 +180,18 @@ fn error_to_string(error: AppError) -> String {
 /// Start the file-watcher and HTTP server under a static supervisor.
 /// The docs server serves files from `build/dev/docs/<project_name>/`.
 pub fn start(
-  options: Options,
+  options: StartOptions,
 ) -> Result(actor.Started(static_supervisor.Supervisor), actor.StartError) {
   wisp.configure_logger()
-
-  let docs_path =
-    filepath.join(options.project_root, "build/dev/docs")
-    |> filepath.join(options.project_name)
-  io.println("serving docs from " <> docs_path)
   wisp.set_logger_level(options.log_level)
 
   static_supervisor.new(static_supervisor.OneForOne)
   |> static_supervisor.add(file_watcher_supervised(options))
-  |> static_supervisor.add(mist_supervised(options, docs_path))
+  |> static_supervisor.add(static_file_server_supervised(options))
   |> static_supervisor.start
 }
 
-fn file_watcher_supervised(options: Options) {
+fn file_watcher_supervised(options: StartOptions) {
   use <- supervision.worker
 
   actor.new_with_initialiser(1000, fn(self) {
@@ -231,14 +274,14 @@ fn file_watcher_supervised(options: Options) {
   |> actor.start
 }
 
-fn mist_supervised(options: Options, docs_path: String) {
+fn static_file_server_supervised(options: StartOptions) {
   let secret_key_base = wisp.random_string(64)
   use <- supervision.worker
 
   wisp_mist.handler(
     fn(req) {
       use <- wisp.log_request(req)
-      use <- wisp.serve_static(req, under: "/", from: docs_path)
+      use <- wisp.serve_static(req, under: "/", from: options.docs_static_path)
       case wisp.path_segments(req) {
         [] -> wisp.redirect("/index.html")
         _ -> wisp.not_found()
@@ -290,7 +333,6 @@ fn get_project_name_from_path(path: String) -> Result(String, AppError) {
 fn rebuild_docs(ctx: Context) {
   process.spawn(fn() {
     wisp.log_info("rebuilding docs " <> string.inspect(ctx.next_rebuild_id))
-    process.sleep(5000)
     case shellout.command("gleam", ["docs", "build"], ".", []) {
       Ok(_output) -> {
         wisp.log_info("docs rebuilt " <> string.inspect(ctx.next_rebuild_id))
@@ -309,7 +351,7 @@ fn rebuild_docs(ctx: Context) {
   )
 }
 
-fn start_command() -> clip.Command(Options) {
+fn start_command() -> clip.Command(CliOptions) {
   let port_opt =
     opt.new("port")
     |> opt.int
@@ -351,7 +393,7 @@ fn start_command() -> clip.Command(Options) {
     use debounce <- clip.parameter
     use log_level <- clip.parameter
 
-    Options(project_root:, debounce:, port:, project_name: "", log_level:)
+    Options(project_root:, debounce:, port:, log_level:)
   })
   |> clip.opt(port_opt)
   |> clip.opt(project_root_opt)
@@ -362,3 +404,6 @@ fn start_command() -> clip.Command(Options) {
     "Rebuild and serve your gleam documentation",
   ))
 }
+
+//cog:embed src/startup_message_template.txt
+const startup_message_template = "\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{5F}\u{5F}\u{A}\u{20}\u{20}\u{20}\u{20}\u{20}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{20}\u{20}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{20}\u{20}\u{20}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{5F}\u{5F}\u{5F}\u{5F}\u{2F}\u{20}\u{2F}\u{5F}\u{5F}\u{5F}\u{20}\u{20}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{A}\u{20}\u{20}\u{20}\u{20}\u{2F}\u{20}\u{5F}\u{5F}\u{5F}\u{2F}\u{20}\u{5F}\u{20}\u{5C}\u{2F}\u{20}\u{5F}\u{5F}\u{5F}\u{2F}\u{20}\u{7C}\u{20}\u{2F}\u{20}\u{2F}\u{20}\u{5F}\u{20}\u{5C}\u{20}\u{20}\u{20}\u{20}\u{2F}\u{20}\u{5F}\u{5F}\u{20}\u{20}\u{2F}\u{20}\u{5F}\u{5F}\u{20}\u{5C}\u{2F}\u{20}\u{5F}\u{5F}\u{5F}\u{2F}\u{20}\u{5F}\u{5F}\u{5F}\u{2F}\u{A}\u{20}\u{20}\u{20}\u{28}\u{5F}\u{5F}\u{20}\u{20}\u{29}\u{20}\u{20}\u{5F}\u{5F}\u{2F}\u{20}\u{2F}\u{20}\u{20}\u{20}\u{7C}\u{20}\u{7C}\u{2F}\u{20}\u{2F}\u{20}\u{20}\u{5F}\u{5F}\u{2F}\u{20}\u{20}\u{20}\u{2F}\u{20}\u{2F}\u{5F}\u{2F}\u{20}\u{2F}\u{20}\u{2F}\u{5F}\u{2F}\u{20}\u{2F}\u{20}\u{2F}\u{5F}\u{5F}\u{28}\u{5F}\u{5F}\u{20}\u{20}\u{29}\u{A}\u{20}\u{20}\u{2F}\u{5F}\u{5F}\u{5F}\u{5F}\u{2F}\u{5C}\u{5F}\u{5F}\u{5F}\u{2F}\u{5F}\u{2F}\u{20}\u{20}\u{20}\u{20}\u{7C}\u{5F}\u{5F}\u{5F}\u{2F}\u{5C}\u{5F}\u{5F}\u{5F}\u{2F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5C}\u{5F}\u{5F}\u{2C}\u{5F}\u{2F}\u{5C}\u{5F}\u{5F}\u{5F}\u{5F}\u{2F}\u{5C}\u{5F}\u{5F}\u{5F}\u{2F}\u{5F}\u{5F}\u{5F}\u{5F}\u{2F}\u{A}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{2F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{2F}\u{A}\u{A}\u{20}\u{20}\u{20}\u{20}\u{50}\u{72}\u{6F}\u{6A}\u{65}\u{63}\u{74}\u{20}\u{52}\u{6F}\u{6F}\u{74}\u{3A}\u{20}\u{24}\u{70}\u{72}\u{6F}\u{6A}\u{65}\u{63}\u{74}\u{5F}\u{72}\u{6F}\u{6F}\u{74}\u{A}\u{20}\u{20}\u{20}\u{20}\u{50}\u{72}\u{6F}\u{6A}\u{65}\u{63}\u{74}\u{20}\u{4E}\u{61}\u{6D}\u{65}\u{3A}\u{20}\u{24}\u{70}\u{72}\u{6F}\u{6A}\u{65}\u{63}\u{74}\u{5F}\u{6E}\u{61}\u{6D}\u{65}\u{A}\u{20}\u{20}\u{20}\u{20}\u{44}\u{65}\u{62}\u{6F}\u{75}\u{6E}\u{63}\u{65}\u{3A}\u{20}\u{33}\u{33}\u{30}\u{30}\u{6D}\u{73}\u{A}"
