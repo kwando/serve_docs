@@ -37,7 +37,7 @@ this project.
 ```sh
 git clone git@github.com:kwando/serve_docs.git
 cd serve_docs
-gleam export escript
+make serve_docs
 
 # plop the escript in some directory available on your PATH
 cp serve_docs ~/.local/bin/
