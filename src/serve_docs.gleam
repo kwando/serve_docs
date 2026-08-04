@@ -19,6 +19,7 @@
 
 import argv
 import clip
+import clip/flag
 import clip/help
 import clip/opt
 import filepath
@@ -42,6 +43,8 @@ import wisp/wisp_mist
 
 const default_debounce = 3000
 
+const default_port = 8002
+
 /// Errors that can occur during startup or operation.
 pub type AppError {
   /// Failed to initialise the file-system watcher.
@@ -54,6 +57,7 @@ pub type AppError {
   CantReadGleamToml(simplifile.FileError, path: String)
   /// `gleam.toml` exists but is not valid TOML.
   CantParseGleamToml
+  OpenFailed(#(Int, String))
 }
 
 /// Runtime configuration built from CLI arguments.
@@ -68,9 +72,12 @@ pub type CliOptions {
     port: Int,
     /// Wisp log-level filter.
     log_level: wisp.LogLevel,
+    /// Should we open the docs page on startup
+    open: Bool,
   )
 }
 
+/// Should we open the docs page on startup
 pub type StartOptions {
   StartOptions(
     /// Root directory of the Gleam project to watch and serve.
@@ -85,6 +92,7 @@ pub type StartOptions {
     /// Wisp log-level filter.
     log_level: wisp.LogLevel,
     docs_static_path: String,
+    open: Bool,
   )
 }
 
@@ -113,14 +121,14 @@ type Message {
 pub fn main() {
   case
     {
-      use options <- result.try(
+      use cli_options <- result.try(
         start_command()
         |> clip.run(argv.load().arguments)
         |> result.map_error(CliError),
       )
-      use options <- result.try(build_start_options(options))
-      let _ = start(options)
-      display_startup_message(options)
+      use start_options <- result.try(build_start_options(cli_options))
+      let _ = start(start_options)
+      display_startup_message(start_options)
       Ok(process.sleep_forever())
     }
   {
@@ -147,6 +155,7 @@ fn build_start_options(options: CliOptions) -> Result(StartOptions, AppError) {
     project_name:,
     log_level: options.log_level,
     docs_static_path:,
+    open: options.open,
   )
   |> Ok
 }
@@ -175,6 +184,7 @@ fn error_to_string(error: AppError) -> String {
     CantReadGleamToml(error, path) ->
       "failed to read " <> path <> "\n" <> simplifile.describe_error(error)
     CantParseGleamToml -> "cannot parse gleam toml in project"
+    OpenFailed(#(_, error)) -> "failed to call `open` :" <> error
   }
 }
 
@@ -248,6 +258,17 @@ fn file_watcher_supervised(options: StartOptions) {
         actor.continue(Context(..rebuild_docs(ctx), timer: None))
       }
       RebuildDone(ref) -> {
+        // shellout to `open` after the first build has been completed
+        case ref == 1 && options.open {
+          True -> {
+            case shellout_to_open(options.port) {
+              Ok(_) -> wisp.log_debug("open has been triggered")
+              Error(error) -> wisp.log_error(error_to_string(error))
+            }
+            Nil
+          }
+          False -> Nil
+        }
         case ctx.pending_rebuilds > 0 {
           True -> {
             wisp.log_debug(
@@ -356,7 +377,7 @@ fn start_command() -> clip.Command(CliOptions) {
   let port_opt =
     opt.new("port")
     |> opt.int
-    |> opt.default(8002)
+    |> opt.default(default_port)
     |> opt.help("port to run the docs server on")
 
   let project_root_opt =
@@ -388,18 +409,24 @@ fn start_command() -> clip.Command(CliOptions) {
     |> opt.default(wisp.InfoLevel)
     |> opt.help("which log level to use")
 
+  let open_flag =
+    flag.new("open")
+    |> flag.help("open the docs page `open`")
+
   clip.command({
     use port <- clip.parameter
     use project_root <- clip.parameter
     use debounce <- clip.parameter
     use log_level <- clip.parameter
+    use open <- clip.parameter
 
-    Options(project_root:, debounce:, port:, log_level:)
+    Options(project_root:, debounce:, port:, log_level:, open:)
   })
   |> clip.opt(port_opt)
   |> clip.opt(project_root_opt)
   |> clip.opt(debounce_opt)
   |> clip.opt(log_level_opt)
+  |> clip.flag(open_flag)
   |> clip.help(help.simple(
     "start",
     "Rebuild and serve your gleam documentation",
@@ -408,3 +435,13 @@ fn start_command() -> clip.Command(CliOptions) {
 
 //cog:embed src/startup_message_template.txt
 const startup_message_template = "\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{5F}\u{5F}\u{A}\u{20}\u{20}\u{20}\u{20}\u{20}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{20}\u{20}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{20}\u{20}\u{20}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{5F}\u{5F}\u{5F}\u{5F}\u{2F}\u{20}\u{2F}\u{5F}\u{5F}\u{5F}\u{20}\u{20}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{A}\u{20}\u{20}\u{20}\u{20}\u{2F}\u{20}\u{5F}\u{5F}\u{5F}\u{2F}\u{20}\u{5F}\u{20}\u{5C}\u{2F}\u{20}\u{5F}\u{5F}\u{5F}\u{2F}\u{20}\u{7C}\u{20}\u{2F}\u{20}\u{2F}\u{20}\u{5F}\u{20}\u{5C}\u{20}\u{20}\u{20}\u{20}\u{2F}\u{20}\u{5F}\u{5F}\u{20}\u{20}\u{2F}\u{20}\u{5F}\u{5F}\u{20}\u{5C}\u{2F}\u{20}\u{5F}\u{5F}\u{5F}\u{2F}\u{20}\u{5F}\u{5F}\u{5F}\u{2F}\u{A}\u{20}\u{20}\u{20}\u{28}\u{5F}\u{5F}\u{20}\u{20}\u{29}\u{20}\u{20}\u{5F}\u{5F}\u{2F}\u{20}\u{2F}\u{20}\u{20}\u{20}\u{7C}\u{20}\u{7C}\u{2F}\u{20}\u{2F}\u{20}\u{20}\u{5F}\u{5F}\u{2F}\u{20}\u{20}\u{20}\u{2F}\u{20}\u{2F}\u{5F}\u{2F}\u{20}\u{2F}\u{20}\u{2F}\u{5F}\u{2F}\u{20}\u{2F}\u{20}\u{2F}\u{5F}\u{5F}\u{28}\u{5F}\u{5F}\u{20}\u{20}\u{29}\u{A}\u{20}\u{20}\u{2F}\u{5F}\u{5F}\u{5F}\u{5F}\u{2F}\u{5C}\u{5F}\u{5F}\u{5F}\u{2F}\u{5F}\u{2F}\u{20}\u{20}\u{20}\u{20}\u{7C}\u{5F}\u{5F}\u{5F}\u{2F}\u{5C}\u{5F}\u{5F}\u{5F}\u{2F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5C}\u{5F}\u{5F}\u{2C}\u{5F}\u{2F}\u{5C}\u{5F}\u{5F}\u{5F}\u{5F}\u{2F}\u{5C}\u{5F}\u{5F}\u{5F}\u{2F}\u{5F}\u{5F}\u{5F}\u{5F}\u{2F}\u{A}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{20}\u{2F}\u{5F}\u{5F}\u{5F}\u{5F}\u{5F}\u{2F}\u{A}\u{A}\u{20}\u{20}\u{50}\u{72}\u{6F}\u{6A}\u{65}\u{63}\u{74}\u{20}\u{52}\u{6F}\u{6F}\u{74}\u{3A}\u{20}\u{24}\u{70}\u{72}\u{6F}\u{6A}\u{65}\u{63}\u{74}\u{5F}\u{72}\u{6F}\u{6F}\u{74}\u{A}\u{20}\u{20}\u{50}\u{72}\u{6F}\u{6A}\u{65}\u{63}\u{74}\u{20}\u{4E}\u{61}\u{6D}\u{65}\u{3A}\u{20}\u{24}\u{70}\u{72}\u{6F}\u{6A}\u{65}\u{63}\u{74}\u{5F}\u{6E}\u{61}\u{6D}\u{65}\u{A}\u{20}\u{20}\u{44}\u{6F}\u{63}\u{73}\u{20}\u{50}\u{61}\u{74}\u{68}\u{3A}\u{20}\u{24}\u{64}\u{6F}\u{63}\u{73}\u{5F}\u{70}\u{61}\u{74}\u{68}\u{A}\u{20}\u{20}\u{44}\u{65}\u{62}\u{6F}\u{75}\u{6E}\u{63}\u{65}\u{3A}\u{20}\u{24}\u{64}\u{65}\u{62}\u{6F}\u{75}\u{6E}\u{63}\u{65}\u{A}"
+
+fn shellout_to_open(port) -> Result(String, AppError) {
+  shellout.command(
+    "open",
+    ["http://127.0.0.1:" <> int.to_string(port)],
+    ".",
+    [],
+  )
+  |> result.map_error(OpenFailed)
+}
